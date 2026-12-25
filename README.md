@@ -4,19 +4,15 @@
 
 ## 项目结构
 
-| 目录 | 内容 |
+| 研究模块 | 对应目录 |
 | --- | --- |
-| `original/` | 十个历史程序，包括决策树、随机森林、XGBoost、LightGBM、SVM、RFE、SHAP 与 CART |
-| `efficiency/` | 协同效率测度与稳健性分析 |
-| `panel/` | 城市分组、时间划分与面板模型评价 |
-| `grouped/` | 城市分组交叉验证与全局重要性 |
-| `holdout/` | 留出验证、SHAP 与 ALE 分析 |
-| `temporal/` | 时期划分与贡献变化 |
-| `cart/` | 城市类型划分及 CART 分析 |
-| `validation/` | 分类模型验证 |
-| `sensitivity/` | 敏感性与连续变量分析 |
-| `curves/` | 贡献曲线比较 |
-| `audit/`、`tests/` | 数据和结果核对及测试 |
+| 研究数据 | `data/` |
+| 效率测度 | `efficiency/` |
+| 机器学习模型 | `original/` |
+| 模型评估与解释 | `panel/`、`grouped/`、`holdout/`、`validation/` |
+| 分期分析与城市分类 | `temporal/`、`cart/` |
+| 敏感性分析与曲线比较 | `sensitivity/`、`curves/` |
+| 数据检查与程序测试 | `audit/`、`tests/` |
 
 ## 安装与运行
 
