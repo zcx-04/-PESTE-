@@ -37,14 +37,22 @@ def check_rows(panel, source, mode):
     path = source / mode
     folds = panel.folds(mode)
     rows = np.concatenate([te for _, te in folds])
-    fold_ids = np.concatenate([np.full(len(te), k) for k, (_, te) in enumerate(folds, 1)])
+    fold_ids = np.concatenate(
+        [np.full(len(te), k) for k, (_, te) in enumerate(folds, 1)]
+    )
     years, x = panel.years[rows], panel.X[rows]
     grid = pd.read_csv(path / "grid.csv", float_precision="round_trip")
     coefs = pd.read_csv(path / "spearman.csv").set_index(["bins", "last_early_year"])
-    imp = pd.read_csv(path / "importance.csv").set_index(["bins", "last_early_year", "feature"])
-    profiles = pd.read_csv(path / "curve_pairs.csv").groupby(["bins", "period", "feature"])
+    imp = pd.read_csv(path / "importance.csv").set_index(
+        ["bins", "last_early_year", "feature"]
+    )
+    profiles = pd.read_csv(path / "curve_pairs.csv").groupby(
+        ["bins", "period", "feature"]
+    )
     curves = pd.read_csv(path / "curve_rho.csv")
-    require(len(curves) == 156 and len(imp) == 260 and len(coefs) == 10, "Incomplete tables")
+    require(
+        len(curves) == 156 and len(imp) == 260 and len(coefs) == 10, "Incomplete tables"
+    )
 
     for r in curves.itertuples():
         t = profiles.get_group((r.bins, r.period, r.feature))
@@ -90,7 +98,12 @@ def check_rows(panel, source, mode):
                 data[bins, cut, m] = np.vstack([share, delta])
             s, a = data[bins, cut, "S"], data[bins, cut, "A"]
             close(
-                [*map(rho, s, a), rho(s[0], s[1]), rho(a[0], a[1]), (s[2] * a[2] > 0).sum()],
+                [
+                    *map(rho, s, a),
+                    rho(s[0], s[1]),
+                    rho(a[0], a[1]),
+                    (s[2] * a[2] > 0).sum(),
+                ],
                 [
                     row.rho_pre,
                     row.rho_post,
@@ -110,7 +123,7 @@ def write_checked(out, name, rows, columns):
     compare_files(target, REF / "results" / target.name)
 
 
-def response_tables(data, original, out):
+def response_tables(data, out):
     archived = pd.read_csv(REF / "rank_checks.csv").set_index("first_period_end")
     r1, r2, bins_check = [], [], []
     for bins in (10, 20):
@@ -142,13 +155,22 @@ def response_tables(data, original, out):
                 )
                 sr = list(map(rho, s, data[10, 2015, "S"]))
                 ar = list(map(rho, a, data[10, 2015, "A"]))
-                close(sr, [z.S_pre_vs_baseline, z.S_post_vs_baseline, z.S_change_vs_baseline])
-                close(ar, [z.A_pre_vs_baseline, z.A_post_vs_baseline, z.A_change_vs_baseline])
+                close(
+                    sr,
+                    [z.S_pre_vs_baseline, z.S_post_vs_baseline, z.S_change_vs_baseline],
+                )
+                close(
+                    ar,
+                    [z.A_pre_vs_baseline, z.A_post_vs_baseline, z.A_change_vs_baseline],
+                )
                 if year != 2015:
                     r1.append([year, *sr])
                 bins_check.append([year, *map(rho, a, data[20, year, "A"])])
     write_checked(
-        out, "R6_1", r1, "first_period_end pre_vs_baseline post_vs_baseline change_vs_baseline"
+        out,
+        "R6_1",
+        r1,
+        "first_period_end pre_vs_baseline post_vs_baseline change_vs_baseline",
     )
     write_checked(
         out,
@@ -184,7 +206,6 @@ def response_tables(data, original, out):
                 ]
             )
 
-    describe("Fig11_reference_only", 2015, original.to_numpy().T)
     for (bins, year, method), values in data.items():
         if year in YEARS and (method == "A" or bins == 10):
             describe("SHAP" if method == "S" else f"ALE{bins}", year, values[:2])
@@ -197,7 +218,7 @@ def response_tables(data, original, out):
     )
 
 
-def check_separate(panel, path, original, out):
+def check_separate(panel, path, out):
     logs = pd.read_csv(path / "fit_log.csv").set_index(["cut", "period", "fold_0based"])
     require(
         len(logs) == 30 and logs.index.is_unique and (logs.max_error < 1e-4).all(),
@@ -212,14 +233,19 @@ def check_separate(panel, path, original, out):
             for k, (tr, te) in enumerate(panel.folds("city5")):
                 log = logs.loc[cut, period, k]
                 close([log.n_train, log.n_heldout], [mask[tr].sum(), mask[te].sum()])
-            part = weights[(weights.cut == cut) & (weights.period == period)].set_index("feature")
+            part = weights[(weights.cut == cut) & (weights.period == period)].set_index(
+                "feature"
+            )
             score = part.mean_abs
             close(part.pct, 100 * score / score.sum())
             close(part["rank"], rankdata(-score, method="min"))
             close(
-                part.within_dim_pct, 100 * score / score.groupby(part.index.str[0]).transform("sum")
+                part.within_dim_pct,
+                100 * score / score.groupby(part.index.str[0]).transform("sum"),
             )
-        x = weights[weights.cut == cut].pivot(index="feature", columns="period", values="pct")
+        x = weights[weights.cut == cut].pivot(
+            index="feature", columns="period", values="pct"
+        )
         shares[cut] = x.loc[FEATURES, list(PHASES)]
 
     rows = []
@@ -235,7 +261,6 @@ def check_separate(panel, path, original, out):
                 cut,
                 *coeff,
                 rho(change, base.late - base.early),
-                *[rho(x[p], original[p]) for p in PHASES],
                 *change.loc[["C2", "C5", "C4"]],
                 *ranks.loc["C2"],
                 *ranks.loc["C5"],
@@ -246,7 +271,7 @@ def check_separate(panel, path, original, out):
         "independent_tests",
         rows,
         "last_early_year early_vs_baseline "
-        "late_vs_baseline change_vs_baseline early_vs_Fig11 late_vs_Fig11 C2_change_pp "
+        "late_vs_baseline change_vs_baseline C2_change_pp "
         "C5_change_pp C4_change_pp C2_rank_pre C2_rank_post C5_rank_pre C5_rank_post",
     )
 
@@ -265,7 +290,9 @@ def verify(panel, source, out):
         )
         for group in ("city5", "saved"):
             for name in files:
-                compare_files(source / group / f"{name}.csv", REF / group / f"{name}.csv")
+                compare_files(
+                    source / group / f"{name}.csv", REF / group / f"{name}.csv"
+                )
             log = pd.read_csv(source / group / "fit_log.csv")
             splits = panel.folds(group)
             close(log.fold, np.arange(1, len(splits) + 1))
@@ -277,11 +304,11 @@ def verify(panel, source, out):
             )
         for name in ("fit_log", "period_weights", "summary"):
             compare_files(
-                source / "independent" / f"{name}.csv", REF / "independent" / f"{name}.csv"
+                source / "independent" / f"{name}.csv",
+                REF / "independent" / f"{name}.csv",
             )
-    original = pd.read_csv(REF / "original.csv", index_col=0).loc[FEATURES] * 100
     grouped = check_rows(panel, source, "city5")
     check_rows(panel, source, "saved")
-    response_tables(grouped, original, out)
-    check_separate(panel, source / "independent", original, out)
+    response_tables(grouped, out)
+    check_separate(panel, source / "independent", out)
     print("Temporal checks passed. Summary tables:", out)

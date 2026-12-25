@@ -48,6 +48,7 @@ def classes():
     annual = pd.read_csv(OUT / "annual.csv")
     fig, ax = plt.subplots(1, 2, figsize=(10, 3.55), layout="constrained")
     ax[0].set_title("a   Distribution of SEPCR scores")
+
     edges = np.linspace(0, 1, 71)
     parts = [d.y[d.Jenks5 == c] for c in range(1, 6)]
     ax[0].hist(parts, edges, stacked=True, color=COLORS)
@@ -78,7 +79,7 @@ def classes():
 
 
 def comparison():
-    d = pd.read_csv(OUT / "fig8_comparison.csv").sort_values("jenks_oof_rank")
+    d = pd.read_csv(OUT / "random_jenks_comparison.csv").sort_values("jenks_oof_rank")
     dims = pd.read_csv(OUT / "dimensions.csv")
     fig = plt.figure(figsize=(9.3, 7.3), layout="constrained")
     gs = fig.add_gridspec(2, 2, width_ratios=[1.11, 1], wspace=0.1, hspace=0.08)
@@ -87,24 +88,27 @@ def comparison():
     c = fig.add_subplot(gs[1, 1])
     a.set_title("a   Feature shares")
     pos = np.arange(len(d))
-    a.hlines(pos, d.fig8_pct, d.jenks_oof_pct, color="#92a6b0", lw=1.4, zorder=1)
+    a.hlines(
+        pos, d.random_jenks_pct, d.jenks_oof_pct, color="#92a6b0", lw=1.4, zorder=1
+    )
     a.scatter(
-        d.fig8_pct,
+        d.random_jenks_pct,
         pos,
         marker="o",
         facecolor="white",
         edgecolor="#a65c29",
         s=27,
-        label="Original Fig. 8",
+        label="Random holdout",
         zorder=2,
     )
-    a.scatter(
-        d.jenks_oof_pct, pos, s=22, color=COLORS[0], label="Grouped Jenks", zorder=3
-    )
+    a.scatter(d.jenks_oof_pct, pos, s=22, color=COLORS[0], label="City folds", zorder=3)
     a.set(
         yticks=pos,
         yticklabels=d.feature,
-        xlim=(0, 9),
+        xlim=(
+            0,
+            max(9, np.ceil(max(d.random_jenks_pct.max(), d.jenks_oof_pct.max()) + 0.3)),
+        ),
         ylim=(len(d) - 0.5, -0.5),
         xlabel="Relative importance (%)",
     )

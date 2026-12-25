@@ -17,7 +17,7 @@ from validation_models import prepare, root, train
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Refit the six classifiers under two validation designs and reproduce Fig. 7 and Table D2, Panel B.')
+    parser = argparse.ArgumentParser(description='Refit the six classifiers under two validation designs and reproduce Fig. 7 and Table D2.')
     parser.add_argument(
         "--check-only",
         action="store_true",

@@ -12,7 +12,10 @@ import hashlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import jenkspy
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import read_panel, jenks_breaks
 import numpy as np
 import pandas as pd
 import xgboost as xgb
@@ -89,14 +92,9 @@ def main(args):
 
     file = Path(args.input)
     print("input sha256", hashlib.sha256(file.read_bytes()).hexdigest(), flush=True)
-    d = (
-        pd.read_excel(file, sheet_name="Sheet1")
-        .sort_values(["id", "year"])
-        .reset_index(drop=True)
-    )
+    d = read_panel(file).sort_values(["id", "year"]).reset_index(drop=True)
     assert (
-        d.y.equals(d["y.2"])
-        and d.id.nunique() == 274
+        d.id.nunique() == 274
         and len(d) == 4110
         and not d.duplicated(["id", "year"]).any()
     )
@@ -105,8 +103,8 @@ def main(args):
     score = d.y.to_numpy(float)
     assert np.isfinite(X).all() and np.isfinite(score).all() and len(FEATURES) == 26
 
-    br = np.array(jenkspy.jenks_breaks(score, n_classes=5))
-    y = np.searchsorted(br[1:-1], score, side="left")
+    br = np.r_[score.min(), jenks_breaks(score), score.max()]
+    y = d.jenks_class.to_numpy() - 1
     print("Jenks", br, np.bincount(y), flush=True)
     write(
         "classes",

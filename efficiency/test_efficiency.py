@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 from measure import coordinate, solve
+from refit import ROOT, REFERENCE, designs, read
 from sbm_diagnostic import scores
 
 
@@ -36,6 +37,24 @@ class TestEfficiency(unittest.TestCase):
             coordinate(0.8, 0.2), [np.sqrt(0.1), 0.5, np.sqrt(0.5 * np.sqrt(0.1))]
         )
         np.testing.assert_allclose(coordinate(0.8, 0.2), coordinate(0.2, 0.8))
+
+    def test_paired_jenks(self):
+        panel = read(ROOT.parent / "data/source.xlsx", REFERENCE / "ddf.csv")
+        for target, expected in [
+            ("SBM", [634, 1533, 1158, 628, 157]),
+            ("DDF", [689, 1038, 953, 892, 538]),
+        ]:
+            labels = panel[target + "_class"]
+            np.testing.assert_array_equal(np.bincount(labels)[1:], expected)
+
+            self.assertEqual(panel.groupby(target)[labels.name].nunique().max(), 1)
+        folds = {(case, k): (train, test) for case, _, k, train, test in designs(panel)}
+        self.assertEqual(len(folds), 35)
+        for k in range(1, 6):
+            for j in (0, 1):
+                np.testing.assert_array_equal(folds["base", k][j], folds["ddf", k][j])
+            for case in ("end2021", "no4cities", "start2011"):
+                self.assertTrue(set(folds[case, k][1]).issubset(folds["base", k][1]))
 
     def test_invalid_domain(self):
         for x, y in [

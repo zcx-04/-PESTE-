@@ -10,6 +10,7 @@ for k in (
     os.environ[k] = "1"
 import argparse
 import hashlib
+import sys
 import json
 import platform
 import warnings
@@ -43,12 +44,15 @@ from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import CANDIDATES, read_panel, jenks_breaks
+
 ROOT = Path(__file__).resolve().parents[1] / "outputs"
 OUT = ROOT / "results"
 AUD = ROOT / "audit"
 OUT.mkdir(exist_ok=True, parents=True)
 AUD.mkdir(exist_ok=True)
-COLS = [f"{g}{i}" for g, n in zip("ABCDE", [5, 5, 5, 7, 5]) for i in range(1, n + 1)]
+COLS = CANDIDATES.copy()
 SEED = 42
 
 G = {
@@ -167,18 +171,9 @@ def groupcv(ix, groups, n=5):
 
 
 def load(path):
-    a = pd.read_excel(path, sheet_name="Sheet1")
+    a = read_panel(path)
     a["row"] = np.arange(len(a)) + 2
-    assert (
-        len(a) == 4110
-        and a.id.nunique() == 274
-        and not a.duplicated(["id", "year"]).any()
-    )
-    assert a.iloc[:, 3].equals(a.iloc[:, 5]) and list(a.columns[6:-1]) == COLS
-    b = a.dropna(subset=["y.1"]).copy()
-    assert len(b) == 4109 and b["y.1"].isin([1, 2, 3, 4, 5]).all()
-    d = b.sort_values(["id", "year"]).reset_index(drop=True)
-    return a, d
+    return a, a.sort_values(["id", "year"]).reset_index(drop=True)
 
 
 def csv(d, name, where=OUT):
@@ -269,13 +264,16 @@ def inner(d, tr, s):
 
 
 def pack(d):
-    y = d["y.1"].to_numpy().astype(int) - 1
+
+    y = d["jenks_class"].to_numpy(dtype=int) - 1
     packs = {}
     audit = []
     splits = design(d)
     for (s, k), (tr, te) in splits.items():
         for j, (u, v) in enumerate([(tr, te)] + inner(d, tr, s)):
             A, B, det = prep(d, u, v)
+            if len(np.unique(y[u])) != 5 or len(np.unique(y[v])) != 5:
+                raise ValueError(f"Five-class scoring impossible in {s}/{k}/{j}.")
             audit.append({**info(d, u, v, s, k, j), **det})
             packs[s, k, j] = (A, B, y[u], y[v], v)
     return packs, audit, splits
@@ -342,7 +340,7 @@ def report(d, items, tag):
     tab = pd.DataFrame(stats)
     for (s, m), g in p.groupby(["design", "model"]):
         assert g.row.is_unique
-        assert len(g) == dict(random=1233, city=4109, time=821, joint=821)[s]
+        assert len(g) == dict(random=1233, city=4110, time=822, joint=822)[s]
         yy = g.true.to_numpy() - 1
         pp = g.pred.to_numpy() - 1
         sc = g[[f"score_{i}" for i in range(1, 6)]].to_numpy()
@@ -405,17 +403,23 @@ def main():
     packages, aud, sp = pack(d)
     if ar.stage in ("fixed", "all"):
         csv(aud, "splits_and_features", AUD)
+        cuts = jenks_breaks(data.y)
         csv(
-            data.loc[data["y.1"].isna(), ["row", "id", "city", "year", "y"]],
-            "omitted_label",
+            [
+                dict(
+                    n=len(data),
+                    **{f"cut_{i + 1}": value for i, value in enumerate(cuts)},
+                )
+            ],
+            "global_jenks_cutpoints",
             AUD,
         )
         csv(
-            d.groupby("y.1").y.agg(["size", "min", "max"]).reset_index(),
+            d.groupby("jenks_class").y.agg(["size", "min", "max"]).reset_index(),
             "label_ranges",
             AUD,
         )
-        dd = d[["row", "id", "year", "y.1"]].copy()
+        dd = d[["row", "id", "year", "jenks_class"]].copy()
         for (s, k), (tr, te) in sp.items():
             dd.loc[te, s] = k
             if s in ("city", "time"):
@@ -499,44 +503,14 @@ def main():
         report(d, combined, "selection")
     if ar.stage in ("extras", "all"):
         tasks = []
-        br = []
-        cont = d.y.to_numpy()
-        orig = d["y.1"].to_numpy(int) - 1
         for (s, k), (u, v) in sp.items():
             if s not in ("city", "time"):
                 continue
-            A, B, Y, y, _ = packages[s, k, 0]
+            _, _, Y, y, _ = packages[s, k, 0]
             A0, B0, _ = prep(d, u, v, screen=False)
             for m in list(G)[:6]:
                 tasks.append(((s, k, 0, m, 0), (A0, B0, Y, y, v), True))
-            cuts = jenkspy.jenks_breaks(cont[u], n_classes=5)[1:-1]
-            yy = np.searchsorted(cuts, cont, side="left")
-            br.append(
-                dict(
-                    design=s,
-                    fold=k,
-                    **{f"cut_{j + 1}": q for j, q in enumerate(cuts)},
-                    n_test=len(v),
-                    changed=(yy[v] != orig[v]).sum(),
-                )
-            )
-            for m in list(G)[:6]:
-                tasks.append(((s, k, 0, m, 0), (A, B, yy[u], yy[v], v), True))
-        csv(br, "train_jenks_cutpoints", AUD)
-        for i, tag in enumerate(["all27", "trainjenks"]):
-            sub = [t for j, t in enumerate(tasks) if (j // 6) % 2 == i]
-            report(d, dispatch(sub, ar.workers), tag)
-        cuts = jenkspy.jenks_breaks(data.y.to_numpy(), n_classes=5)[1:-1]
-        csv(
-            [
-                dict(
-                    **{f"cut_{i + 1}": v for i, v in enumerate(cuts)},
-                    mismatches=((np.searchsorted(cuts, cont)) != orig).sum(),
-                )
-            ],
-            "global_jenks_diagnostic",
-            AUD,
-        )
+        report(d, dispatch(tasks, ar.workers), "all27")
 
 
 if __name__ == "__main__":

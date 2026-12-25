@@ -1,11 +1,23 @@
 import hashlib
+import json
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from measure import coordinate, five, read, save
-from refit import REFERENCE, F, designs, write
+from refit import (
+    REFERENCE,
+    F,
+    MODEL,
+    designs,
+    write,
+    classify,
+    jenks_breaks,
+    read_panel,
+    performance,
+    eligible,
+)
 from scipy.optimize import linprog
 from scipy.special import softmax
 
@@ -183,8 +195,25 @@ def verify_artifacts(out, *, generate=False):
     folder = out / "artifacts"
     keys = load(res / "keys.csv")
     imp = load(res / "importance.csv")
+    predicted = {}
     predictions = []
     archive = {}
+    counts = {}
+    folds = load(res / "folds.csv").set_index(["case", "fold"], verify_integrity=True)
+    fold_ranks = load(res / "fold_ranks.csv").set_index(
+        ["model", "fold"], verify_integrity=True
+    )
+    summary = load(res / "overview.csv").set_index("model", verify_integrity=True)
+    assert len(folds) == len(fold_ranks) == 35 and len(summary) == 7 and len(imp) == 182
+    spec = json.loads((res / "specification.json").read_text(encoding="utf-8"))
+    assert spec["model"] == MODEL and spec["features"] == F
+    assert spec["baseline"] == "base_Jenks" and spec["reference_period"] == [2008, 2022]
+    cuts = {t: jenks_breaks(keys[t]) for t in ("SBM", "DDF")}
+    for target, bounds in cuts.items():
+        np.testing.assert_array_equal(bounds, spec["cuts"][target])
+        np.testing.assert_array_equal(
+            keys[target + "_class"], classify(keys[target], bounds)
+        )
     if len(list(folder.glob("*.npz"))) != 35:
         raise ValueError("Expected exactly 35 fold archives.")
     for case, kind, k, tr, te in designs(keys):
@@ -198,11 +227,31 @@ def verify_artifacts(out, *, generate=False):
             np.testing.assert_allclose(
                 softmax(data["score"], axis=1), data["proba"], rtol=0, atol=1e-6
             )
-            y = np.searchsorted(data["cuts"], keys[kind].iloc[te], side="left") + 1
+            y = keys[kind + "_class"].to_numpy()[te]
             np.testing.assert_array_equal(y, data["y"])
+            np.testing.assert_array_equal(cuts[kind], data["cuts"])
+            info = folds.loc[case, k]
+            assert info.target == kind and info.rule == "Jenks" and info.overlap == 0
+            assert info.ntrain == len(tr) and info.ntest == len(te)
+            assert info.train_cities == keys.id.iloc[tr].nunique()
+            assert info.test_cities == keys.id.iloc[te].nunique()
+            np.testing.assert_array_equal(
+                cuts[kind], info[["cut1", "cut2", "cut3", "cut4"]]
+            )
+            np.testing.assert_allclose(
+                info.max_error, np.abs(raw - data["score"]).max(), rtol=0, atol=1e-12
+            )
+            absolute = np.abs(data["values"].astype(float))
+            ranks = pd.Series(absolute.mean(axis=(0, 1)), index=F).rank(ascending=False)
+            for feature in ["B4", "A1", "E3"]:
+                assert fold_ranks.at[(tag, k), feature + "_rank"] == ranks[feature]
             if tag not in archive:
                 archive[tag] = [np.zeros((5, len(F))), 0]
-            archive[tag][0] += np.abs(data["values"].astype(float)).sum(axis=0)
+                counts[tag] = np.zeros(len(keys), dtype=int)
+                predicted[tag] = []
+            counts[tag][te] += 1
+            predicted[tag].append((y, data["proba"]))
+            archive[tag][0] += absolute.sum(axis=0)
             archive[tag][1] += len(te)
             if case in ("base", "ddf"):
                 rows = keys.iloc[te][["year", "id", "city"]].copy()
@@ -216,6 +265,29 @@ def verify_artifacts(out, *, generate=False):
 
         tab = imp[imp.model == tag].set_index("feature").loc[F]
         means = totals / n_test
+        case = tag.removesuffix("_Jenks")
+        keep = eligible(keys, case)
+        multiplicity = {"train20": 4, "train60": 2}.get(case, 1)
+        np.testing.assert_array_equal(counts[tag], keep * multiplicity)
+        row = summary.loc[tag]
+        assert row.n == keep.sum() and row.cities == keys.id[keep].nunique()
+        assert row.appearances == multiplicity
+        values = pd.Series(means.mean(axis=0), index=F)
+        np.testing.assert_allclose(values, tab.mean_abs, rtol=0, atol=1e-11)
+        np.testing.assert_array_equal(values.rank(ascending=False), tab["rank"])
+        for i in range(5):
+            np.testing.assert_array_equal(
+                pd.Series(means[i]).rank(ascending=False), tab[f"rank_class_{i + 1}"]
+            )
+        assert row.top5 == " ".join(values.nlargest(5).index)
+        for feature in ["B4", "A1", "E3"]:
+            assert row[feature] == tab.at[feature, "rank"]
+        if multiplicity == 1:
+            truth, proba = (np.concatenate(a) for a in zip(*predicted[tag]))
+            for name, value in performance(truth, proba).items():
+                np.testing.assert_allclose(row[name], value, rtol=0, atol=1e-12)
+        else:
+            assert row[["accuracy", "macro_F1", "macro_AUC"]].isna().all()
         np.testing.assert_allclose(
             means.T, tab.filter(regex="^mean_abs_class_"), rtol=0, atol=1e-11
         )
@@ -234,43 +306,52 @@ def verify_artifacts(out, *, generate=False):
 
 def verify_tables(out, features):
     res = out / "results"
-    for name in [
-        "importance",
-        "overview",
-        "comparison",
-        "folds",
-        "fold_ranks",
-        "predictions_Jenks",
-        "continuous_comparison",
-    ]:
-        expected = load(REFERENCE / (name + ".csv"))
-        current = load(res / (name + ".csv"))
-
-        eps = 1e-6 if name in ("predictions_Jenks", "folds", "importance") else 1e-8
-        match(current, expected, eps)
-    keys = load(res / "keys.csv")
-    labels = pd.read_excel(
-        features, sheet_name="Sheet1", usecols=["year", "city", "id", "y", "y.1"]
+    match(
+        load(res / "continuous_comparison.csv"),
+        load(REFERENCE / "continuous_comparison.csv"),
     )
+    comparison = load(res / "comparison.csv")
+    if (
+        not comparison.model.is_unique
+        or set(comparison.baseline) != {"base_Jenks"}
+        or len(comparison) != 7
+    ):
+        raise ValueError(
+            "Expected seven specifications with a single common Jenks baseline."
+        )
+    overview = load(res / "overview.csv")
+    match(comparison[overview.columns], overview)
+    spec = json.loads((res / "specification.json").read_text(encoding="utf-8"))
+    assert spec["features_sha256"] == hashlib.sha256(features.read_bytes()).hexdigest()
+    assert (
+        spec["detail_sha256"]
+        == hashlib.sha256((out / "detail.csv").read_bytes()).hexdigest()
+    )
+    keys = load(res / "keys.csv")
+    np.testing.assert_array_equal(keys.index_0, np.arange(4110))
+    labels = read_panel(features)[["year", "city", "id", "y", "jenks_class"]].copy()
     labels["row"] = np.arange(2, len(labels) + 2)
     labels = (
-        labels.rename(columns={"y": "SBM"})
+        labels.rename(columns={"y": "SBM", "jenks_class": "SBM_class"})
         .sort_values(["id", "year"])
         .reset_index(drop=True)
     )
-    mask = labels["y.1"].notna()
-    match(keys[labels.columns], labels[mask])
+    match(keys[labels.columns], labels, tolerance=0)
     panel = pd.read_stata(out / "SEPCR_DDF_2008_2022.dta")
     match(panel[["year", "city", "id", "SBM"]], labels[["year", "city", "id", "SBM"]])
     d = load(out / "paper_2008_2022.csv")
     pair = labels.merge(d, on=["year", "city"], validate="one_to_one")
     match(panel, pair[panel.columns])
-    np.testing.assert_allclose(panel[mask].SEPCR, keys.DDF, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(panel.SEPCR, keys.DDF, rtol=0, atol=1e-12)
     p = load(res / "predictions_Jenks.csv")
-    if len(p) != 8218 or p.groupby("id").fold.nunique().max() != 1:
+    if (
+        p.groupby("index_type").size().to_dict() != {"DDF": 4110, "SBM": 4110}
+        or p.duplicated(["index_type", "id", "year"]).any()
+        or p.groupby("id").fold.nunique().max() != 1
+    ):
         raise ValueError("Mismatched paired predictions or city leakage.")
     print(
-        "Matched 8,218 held-out predictions and seven model summaries to prior Jenks results."
+        "Verified 8,220 paired predictions and seven full-period Jenks specifications."
     )
 
 
@@ -288,7 +369,7 @@ def verify_inputs(raw, features):
 
 def verify_auxiliary(root):
 
-    from audit_history import tables
+    from rank_tables import tables
 
     for path, frame in tables(root).items():
         match(load(root / path), frame, tolerance=1e-12)
@@ -320,6 +401,4 @@ def verify_auxiliary(root):
     np.testing.assert_allclose(
         diag.ordinary_delta.abs().mean(), 0.1916256504291206, atol=1e-8, rtol=0.0
     )
-    print(
-        "Checked plot transcriptions and the diagnostic SBM reconstruction separately."
-    )
+    print("Checked paired D1 ranks and the diagnostic SBM reconstruction.")

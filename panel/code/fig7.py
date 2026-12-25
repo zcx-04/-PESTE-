@@ -101,7 +101,7 @@ for j, (ax, m, l) in enumerate(zip(axs.flat, ms, labs)):
         ax.set_xlabel("False positive rate", labelpad=4)
 fig.legend(
     handles=[
-        Line2D([], [], color=col, label=f"Class {i + 1}", lw=2.1)
+        Line2D([], [], color=col, label=f"Jenks {i + 1}", lw=2.1)
         for i, col in enumerate(colors)
     ]
     + [Line2D([], [], color="#7B8189", ls=(0, (4, 4)), label="Chance", lw=0.9)],
@@ -126,6 +126,8 @@ for j, (d, legend, color, mk) in enumerate(
     ]
 ):
     a = z[z.design == d].set_index("model").loc[ms]
+    if not a.macro_auc.between(0.50, 1).all():
+        raise ValueError("Check displayed range of design AUC values.")
     ax.scatter(
         a.macro_auc,
         np.arange(6)[::-1] + (0.225 - j * 0.15),
@@ -139,8 +141,8 @@ for j, (d, legend, color, mk) in enumerate(
     )
 ax.set(
     xlabel="Macro-average one-vs-rest AUC",
-    xticks=np.arange(0.5, 0.901, 0.05),
-    xlim=(0.5, 0.91),
+    xticks=np.arange(0.5, 1.001, 0.05),
+    xlim=(0.49, 1.01),
     yticks=np.arange(6)[::-1],
     yticklabels=labs,
     ylim=(-0.6, 5.65),

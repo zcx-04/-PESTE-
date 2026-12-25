@@ -25,13 +25,11 @@ CODES = [f"{g}{i + 1}" for g, name, n in GROUPS for i in range(n)]
 
 
 def compute(workbook):
-    raw = pd.read_excel(workbook, sheet_name="Sheet1", engine="openpyxl")
-    assert len(raw) == 4110 and raw.id.nunique() == 274
-    assert not raw.duplicated(["id", "year"]).any() and list(raw.columns[6:]) == CODES
-    raw["row"] = np.arange(2, len(raw) + 2)
-    keep = raw.dropna(subset=["y.1"]).sort_values(["id", "year"]).reset_index(drop=True)
-    assert len(keep) == 4109 and np.isfinite(keep[CODES].to_numpy()).all()
-    keys = ["row", "id", "year", "y.1"]
+    from validate import load
+
+    _, keep = load(workbook)
+    assert len(keep) == 4110 and np.isfinite(keep[CODES].to_numpy()).all()
+    keys = ["row", "id", "year", "jenks_class"]
     folds = pd.read_csv(AUD / "test_membership.csv", usecols=keys + ["city"]).rename(
         columns={"city": "fold"}
     )
@@ -70,7 +68,7 @@ def compute(workbook):
         AUD / "Fig6_mean_train_pearson.csv", float_format="%.12f", encoding="utf-8-sig"
     )
     links = pd.DataFrame(records)
-    assert links.groupby("fold").size().eq(5).all()
+    assert set(links.fold) == set(range(1, 6))
     links.to_csv(
         AUD / "Fig6_D1_pairs_by_fold.csv",
         index=False,

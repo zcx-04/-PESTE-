@@ -7,7 +7,12 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import adjusted_rand_score
 
+import sys
+
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(1, str(ROOT.parent))
+from sepcr_labels import read_panel
+
 DATA = ROOT / "data"
 REGIONS = {
     "East": [11, 12, 13, 31, 32, 33, 35, 37, 44, 46],
@@ -38,9 +43,11 @@ def roster():
 
 def panel(names):
     cols = ["id", "city", "year", "y", "B1", "B2"]
-    d = pd.read_excel(ROOT.parent / "data" / "source.xlsx", usecols=cols)
+    d = read_panel()[cols].copy()
     if len(d) != 4110 or d.isna().any().any() or d.duplicated(["id", "year"]).any():
-        raise ValueError("Require one complete record per city and year for these fields.")
+        raise ValueError(
+            "Require one complete record per city and year for these fields."
+        )
     if set(d.id) != set(names.id) or set(d.year) != set(YEARS):
         raise ValueError("Check panel cities and years.")
     if not np.isfinite(d[["y", "B1", "B2"]]).all().all() or not d.B1.gt(0).all():
@@ -62,9 +69,16 @@ def matched_jaccard(original, candidate):
         for h in np.unique(b):
             alt = b == h
             overlap = int((selected & alt).sum())
-            scores.append(dict(G=int(g), original_n=int(selected.sum()), best_group=int(h),
-                               match_n=int(alt.sum()), overlap_n=overlap,
-                               jaccard=overlap / int((selected | alt).sum())))
+            scores.append(
+                dict(
+                    G=int(g),
+                    original_n=int(selected.sum()),
+                    best_group=int(h),
+                    match_n=int(alt.sum()),
+                    overlap_n=overlap,
+                    jaccard=overlap / int((selected | alt).sum()),
+                )
+            )
         yield max(scores, key=lambda x: x["jaccard"])
 
 
@@ -72,6 +86,7 @@ def mergers(groups):
 
     records = []
     for limit in (2, 5, 10, 15, 20):
+
         def collapse(node):
             if isinstance(node, int):
                 return [(node,)]
@@ -85,8 +100,16 @@ def mergers(groups):
         new = groups.map(mapping)
         ari = adjusted_rand_score(groups, new)
         for match in matched_jaccard(groups, new):
-            records.append(dict(minimum=limit, n=len(groups), groups=len(parts),
-                                merged=str(parts), ARI=ari, **match))
+            records.append(
+                dict(
+                    minimum=limit,
+                    n=len(groups),
+                    groups=len(parts),
+                    merged=str(parts),
+                    ARI=ari,
+                    **match,
+                )
+            )
     return pd.DataFrame(records)
 
 
@@ -95,7 +118,9 @@ def isa_checks(names, d, cut):
     sub = names.loc[names.group <= 4, ["id", "group", "city"]].copy()
     sub.columns = ["id", "G", "name"]
     sub = sub.set_index("id")
-    ratio = d.assign(ratio=d.B2 / d.B1).pivot(index="id", columns="year", values="ratio")
+    ratio = d.assign(ratio=d.B2 / d.B1).pivot(
+        index="id", columns="year", values="ratio"
+    )
     z = ratio.loc[sub.index, list(YEARS)]
     yrs = z.columns.to_numpy()
     w = yrs - 2007
@@ -116,16 +141,28 @@ def isa_checks(names, d, cut):
     for t in yrs:
         cross = score(w * (yrs != t)).le(cut).ne(sub.left)
         sub["crossing_count"] += cross.astype(int)
-        rows.append(dict(omitted_year=t, n=len(z), crossings=int(cross.sum()),
-                         same_side=int((~cross).sum()), agreement=1 - cross.mean()))
+        rows.append(
+            dict(
+                omitted_year=t,
+                n=len(z),
+                crossings=int(cross.sum()),
+                same_side=int((~cross).sum()),
+                agreement=1 - cross.mean(),
+            )
+        )
     return pd.DataFrame(rows), sub.reset_index()
 
 
 def coverage(n, k, sample):
 
-    rows = [dict(n_test=sample, number_of_four_cities=j,
-                 probability=comb(k, j) * comb(n-k, sample-j) / comb(n, sample))
-            for j in range(k + 1)]
+    rows = [
+        dict(
+            n_test=sample,
+            number_of_four_cities=j,
+            probability=comb(k, j) * comb(n - k, sample - j) / comb(n, sample),
+        )
+        for j in range(k + 1)
+    ]
     probs = pd.DataFrame(rows)
     np.testing.assert_allclose(probs.probability.sum(), 1, atol=1e-14, rtol=0)
     return probs
@@ -147,11 +184,19 @@ def audit_printed_tree(fig):
         if row.printed_n != n:
             raise ValueError(f"Printed node size disagrees with roster at {key}.")
         gini = 1 - np.square(implied / n).sum()
-        rows.append(dict(descendant_groups=key, roster_n=n, printed_counts=str(count[key]),
-                         printed_count_sum=sum(count[key]), printed_gini=row.gini,
-                         counts_implied_by_tree=str(implied.tolist()),
-                         gini_from_implied_counts=gini, check_counts=count[key] != implied.tolist(),
-                         check_gini=round(gini, 3) != row.gini))
+        rows.append(
+            dict(
+                descendant_groups=key,
+                roster_n=n,
+                printed_counts=str(count[key]),
+                printed_count_sum=sum(count[key]),
+                printed_gini=row.gini,
+                counts_implied_by_tree=str(implied.tolist()),
+                gini_from_implied_counts=gini,
+                check_counts=count[key] != implied.tolist(),
+                check_gini=round(gini, 3) != row.gini,
+            )
+        )
     return pd.DataFrame(rows)
 
 
@@ -162,7 +207,9 @@ def fit(d, names):
     y = d.sepcr.to_numpy()
     n, p = design.shape
     if n <= p or np.linalg.matrix_rank(design) != p or np.var(y) == 0:
-        raise ValueError("Check rank, residual degrees of freedom or outcome variation.")
+        raise ValueError(
+            "Check rank, residual degrees of freedom or outcome variation."
+        )
     resid = y - design @ np.linalg.lstsq(design, y, rcond=None)[0]
 
     within = (d.sepcr - d.groupby("region").sepcr.transform("mean")).to_numpy()
@@ -177,7 +224,11 @@ def fit(d, names):
 
 def region_analysis(names, panel_data):
     means = panel_data.groupby("id").y.mean().rename("sepcr")
-    d = names[["id", "group"]].join(means, on="id", validate="one_to_one").sort_values("id")
+    d = (
+        names[["id", "group"]]
+        .join(means, on="id", validate="one_to_one")
+        .sort_values("id")
+    )
     lookup = {code: name for name, codes in REGIONS.items() for code in codes}
     d["region"] = (d.id // 10000).map(lookup)
     if d.groupby("region").size().to_dict() != dict(zip(REGIONS, [85, 79, 77, 33])):
@@ -194,9 +245,19 @@ def region_analysis(names, panel_data):
     for label, sample in [("Full", d), ("Groups with at least 15 cities", large)]:
         r0, q0 = fit(sample, ["region"])
         r1, q1 = fit(sample, ["region", "group"])
-        rows.append([label, len(sample), sample.group.nunique(), r0, r1, q0, q1, q1 - q0])
-    cols = ["sample", "n", "types", "R2_region", "R2_region_type", "adj_R2_region",
-            "adj_R2_region_type", "delta_adj_R2"]
+        rows.append(
+            [label, len(sample), sample.group.nunique(), r0, r1, q0, q1, q1 - q0]
+        )
+    cols = [
+        "sample",
+        "n",
+        "types",
+        "R2_region",
+        "R2_region_type",
+        "adj_R2_region",
+        "adj_R2_region_type",
+        "delta_adj_R2",
+    ]
     return d[["id", "group", "sepcr"]], cross, pd.DataFrame(rows, columns=cols)
 
 
@@ -208,13 +269,21 @@ def reproduce():
     city, regions, fits = region_analysis(names, d)
     exported = names.copy()
     exported.insert(3, "zero", names.group - 1)
-    exported.columns = ["地区代码", "图14组别", "城市名称", "分组序号从0开始", "Cluster_仅邯郸已确认"]
+    exported.columns = [
+        "地区代码",
+        "图14组别",
+        "城市名称",
+        "分组序号从0开始",
+        "Cluster_仅邯郸已确认",
+    ]
     return {
         "City_groups_274": exported,
         "01_fixed_mergers": mergers(names.group),
         "02_ISA_delete_one_year": checks,
         "03_ISA_city_details": details,
-        "04_test_sample_coverage": coverage(len(names), int(names.group.eq(7).sum()), 83),
+        "04_test_sample_coverage": coverage(
+            len(names), int(names.group.eq(7).sum()), 83
+        ),
         "05_Fig14_arithmetic_only": audit_printed_tree(fig),
         "city_means": city,
         "region_type_means": regions,
@@ -230,10 +299,14 @@ def main():
             f = Path(temp) / (name + ".csv")
             table.to_csv(f, index=False, encoding="utf-8-sig")
             actual = pd.read_csv(f, float_precision="round_trip")
-            reference = pd.read_csv(ROOT / "reference" / f.name, float_precision="round_trip")
+            reference = pd.read_csv(
+                ROOT / "reference" / f.name, float_precision="round_trip"
+            )
 
             tol = 5.1e-11 if name in {"region_type_means", "incremental_fit"} else 1e-12
-            pd.testing.assert_frame_equal(actual, reference, check_exact=False, rtol=0, atol=tol)
+            pd.testing.assert_frame_equal(
+                actual, reference, check_exact=False, rtol=0, atol=tol
+            )
         out.mkdir(exist_ok=True)
         for f in Path(temp).glob("*.csv"):
             shutil.copyfile(f, out / f.name)

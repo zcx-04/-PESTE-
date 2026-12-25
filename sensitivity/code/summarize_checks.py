@@ -11,23 +11,11 @@ def read(s):
     return pd.read_csv(base / (s + ".csv"))
 
 
-def save(r, file):
-    df = pd.DataFrame(r)
-    df.to_csv(base / (file + ".csv"), index=False, encoding="utf-8-sig")
-    return df
-
-
 def rho(x, y):
     return spearmanr(x, y).statistic
 
 
-a = read("profiles")
-imp = read("importance")
-m = read("SHAP_ALE")
-perf = read("performance")
-
-
-def compare_methods():
+def compare_methods(m):
     rows = []
     for (o, f, c), s in m.groupby(["omitted", "feature", "cls"]):
         s = s.sort_values("decile")
@@ -48,10 +36,10 @@ def compare_methods():
                 ale_last_minus_first=y[-1] - y[0],
             )
         )
-    return save(rows, "method_comparison")
+    return pd.DataFrame(rows)
 
 
-def compare_specs():
+def compare_specs(a):
     rows = []
     for (s, r, f, c), u in a.query("pct>=10 and pct<=90").groupby(
         ["split_seed", "model_seed", "feature", "cls"]
@@ -82,10 +70,10 @@ def compare_specs():
                     maxgap_vs_full=float(np.abs(v - q).max()),
                 )
             )
-    return save(rows, "feature_comparison")
+    return pd.DataFrame(rows)
 
 
-def compare_ranks():
+def compare_ranks(imp):
     rows = []
     b = imp.query('omitted=="none"').set_index("feature")
     for o, u in imp.groupby("omitted", sort=False):
@@ -106,7 +94,7 @@ def compare_ranks():
             **vals,
         )
         rows.append(row)
-    return save(rows, "rank_comparison")
+    return pd.DataFrame(rows)
 
 
 def seeds(z):
@@ -136,14 +124,24 @@ def seeds(z):
                     }
                 )
             rows.append(r)
-    return save(rows, "seed_comparison")
+    return pd.DataFrame(rows)
+
+
+def summaries():
+    features = compare_specs(read("profiles"))
+    return {
+        "feature_comparison": features,
+        "method_comparison": compare_methods(read("SHAP_ALE")),
+        "rank_comparison": compare_ranks(read("importance")),
+        "seed_comparison": seeds(features),
+    }
 
 
 if __name__ == "__main__":
-    mc = compare_methods()
-    sp = compare_specs()
-    rr = compare_ranks()
-    ss = seeds(sp)
+    reports = summaries()
+    for name, frame in reports.items():
+        frame.to_csv(base / (name + ".csv"), index=False, encoding="utf-8-sig")
+    sp, mc, rr, ss = reports.values()
     print("Method check")
     print(mc.query('omitted=="none" and cls==5').round(4).to_string(index=False))
     print("Ranks")

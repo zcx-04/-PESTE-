@@ -13,6 +13,9 @@ import sys
 from pathlib import Path
 
 import jenkspy
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import read_panel, jenks_breaks
 import numpy as np
 import pandas as pd
 import sklearn
@@ -53,13 +56,13 @@ def go():
     file = ROOT.parents[1] / "data/source.xlsx"
     sha = hashlib.sha256(file.read_bytes()).hexdigest()
     assert sha == "530622941d6c8f742d5eb5c6ff8ba817ed5e29fd5e82ea9a253c9705127a21e8"
-    d = pd.read_excel(file, "Sheet1")
-    assert d.y.equals(d["y.2"]) and not d.duplicated(["id", "year"]).any()
+    d = read_panel(file)
+    assert not d.duplicated(["id", "year"]).any()
     X = d[F].to_numpy(float)
     assert X.shape == (4110, 26) and np.isfinite(X).all()
     y = d.y.to_numpy(float)
-    cuts = jenkspy.jenks_breaks(y, n_classes=5)[1:-1]
-    Y = np.searchsorted(cuts, y, side="left")
+    cuts = jenks_breaks(y)
+    Y = d.jenks_class.to_numpy() - 1
     assert np.bincount(Y).tolist() == [634, 1533, 1158, 628, 157]
     train, test = train_test_split(np.arange(len(y)), random_state=42, test_size=0.3)
     fold = d[["id", "city", "year", "y"]].rename(columns={"y": "SEPCR"})

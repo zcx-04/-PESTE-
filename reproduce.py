@@ -96,11 +96,14 @@ def steps(args):
         yield name + "/reproduce.py", flags
         if name == "cart":
             if not (ROOT / "grouped/outputs/ale/oof.npz").is_file():
-                raise FileNotFoundError("Run --only grouped cart to generate out-of-fold contributions.")
+                raise FileNotFoundError(
+                    "Run --only grouped cart to generate out-of-fold contributions."
+                )
             yield "cart/subgroups.py", []
             yield "cart/reviewer7.py", []
     if selected == set(MODULES):
         yield "audit/compare.py", []
+        yield "verify_sepcr_labels.py", ["--outputs"]
 
 
 def main():

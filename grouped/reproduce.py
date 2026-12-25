@@ -14,7 +14,7 @@ def run(name, *args):
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(description='Run pooled Jenks analysis, historical label comparison, and independent cross-checks.')
+    p = argparse.ArgumentParser(description='Run pooled Jenks analysis, model comparisons, and independent cross-checks.')
     p.add_argument("--workers", type=int, default=3)
     p.add_argument("--check-only", action="store_true")
     args = p.parse_args()

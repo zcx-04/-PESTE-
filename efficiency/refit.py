@@ -1,6 +1,7 @@
 import hashlib
 import json
 import time
+import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -15,17 +16,12 @@ from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import MinMaxScaler
 
-F = [
-    f"{g}{j}"
-    for g, n in zip("ABCDE", [5, 5, 5, 7, 5])
-    for j in range(1, n + 1)
-    if g + str(j) != "D1"
-]
 ROOT = Path(__file__).resolve().parent
 REFERENCE = ROOT / "reference"
-BASE = pd.read_csv(REFERENCE / "fig8_order.csv").sort_values("rank").feature.to_list()
-if len(BASE) != len(F) or set(BASE) != set(F):
-    raise ValueError("Incomplete Figure 8 reference")
+sys.path.insert(0, str(ROOT.parent))
+from sepcr_labels import FEATURES as F, read_panel, jenks_breaks, classify
+
+
 MODEL = {
     "n_estimators": 500,
     "max_depth": 6,
@@ -40,7 +36,7 @@ MODEL = {
 
 
 def read(wpath, dp):
-    a = pd.read_excel(wpath, sheet_name="Sheet1")
+    a = read_panel(wpath)
     a["row"] = np.arange(2, len(a) + 2)
     d = pd.read_csv(dp, float_precision="round_trip")
     g = a.merge(
@@ -49,14 +45,14 @@ def read(wpath, dp):
         how="inner",
         validate="one_to_one",
     )
-    assert len(g) == len(a) == 4110 and a.y.equals(a["y.2"])
+    assert len(g) == len(a) == 4110
     g["SBM"] = g.y
     g["DDF"] = g.SEPCR
     if not np.isfinite(g[F + ["SBM", "DDF"]].to_numpy(dtype=float)).all():
         raise ValueError("Expected complete feature and outcome columns.")
-    missing = g.loc[g["y.1"].isna(), ["id", "year"]].to_numpy().tolist()
-    if missing != [[321200, 2022]]:
-        raise ValueError("Unexpected incomplete historical label")
+
+    g["SBM_class"] = g.jenks_class
+    g["DDF_class"] = classify(g.DDF.to_numpy(), jenks_breaks(g.DDF.to_numpy()))
     return g.sort_values(["id", "year"]).reset_index(drop=True)
 
 
@@ -102,11 +98,9 @@ def designs(g):
 
 
 def run(job):
-    case, tgt, k, tr, te, g, folder = job
+    case, tgt, k, tr, te, g, cuts, folder = job
     tag = case + "_Jenks"
-    raw = g[tgt].to_numpy()
-    cuts = np.array(jenkspy.jenks_breaks(raw[tr], n_classes=5)[1:-1])
-    y = np.searchsorted(cuts, raw, side="left")
+    y = g[tgt + "_class"].to_numpy(dtype=int) - 1
     assert len(np.unique(y[tr])) == 5
     X = g[F].to_numpy(float)
     imp = SimpleImputer(strategy="mean").fit(X[tr])
@@ -261,17 +255,9 @@ def summarize(g, folder, res):
     comparisons = []
     for row in summ:
         tag = row["model"]
-        rd = tag.split("_")[-1]
-        for base in ["paper", "base_" + rd]:
-            if base != "paper" and base not in rank:
-                continue
-            comparisons.append(
-                {
-                    **row,
-                    "baseline": base,
-                    **compare(rank[tag], BASE if base == "paper" else rank[base]),
-                }
-            )
+        comparisons.append(
+            {**row, "baseline": "base_Jenks", **compare(rank[tag], rank["base_Jenks"])}
+        )
     for name, x in [
         ("importance", fi),
         ("comparison", comparisons),
@@ -323,13 +309,24 @@ def refit(features, detail, out, workers=2):
             }
         )
     write(pd.DataFrame(comparisons), res / "continuous_comparison.csv")
-    g = panel[panel["y.1"].notna()].reset_index(drop=True)
+    g = panel
+    bounds = {
+        t: np.asarray(jenks_breaks(g[t].to_numpy()), dtype=float)
+        for t in ("SBM", "DDF")
+    }
+    for t in bounds:
+        np.testing.assert_array_equal(
+            g[t + "_class"], classify(g[t].to_numpy(), bounds[t])
+        )
     write(
-        g[["row", "id", "city", "year", "SBM", "DDF", "y.1"]].assign(index_0=g.index),
+        g[["row", "id", "city", "year", "SBM", "DDF", "SBM_class", "DDF_class"]].assign(
+            index_0=g.index
+        ),
         res / "keys.csv",
     )
     jobs = [
-        (case, target, k, tr, te, g, folder) for case, target, k, tr, te in designs(g)
+        (case, target, k, tr, te, g, bounds[target], folder)
+        for case, target, k, tr, te in designs(g)
     ]
     start = time.monotonic()
     with ProcessPoolExecutor(max_workers=workers) as ex:
@@ -348,7 +345,9 @@ def refit(features, detail, out, workers=2):
             {
                 "model": MODEL,
                 "features": F,
-                "original_baseline": BASE,
+                "baseline": "base_Jenks",
+                "cuts": {t: b.tolist() for t, b in bounds.items()},
+                "reference_period": [2008, 2022],
                 "features_sha256": hashlib.sha256(features.read_bytes()).hexdigest(),
                 "detail_sha256": hashlib.sha256(detail.read_bytes()).hexdigest(),
                 "versions": {

@@ -6,8 +6,7 @@ from scipy.stats import spearmanr
 from sklearn.metrics import roc_auc_score
 
 base = Path(__file__).resolve().parents[1]
-hist = base / "reference" / "legacy"
-for scheme, n in [("Jenks", 4110), ("Workbook", 4109)]:
+for scheme, n in [("Jenks", 4110)]:
     root = base / "outputs" / scheme
 
     def data(name):
@@ -46,15 +45,6 @@ for scheme, n in [("Jenks", 4110), ("Workbook", 4109)]:
         assert np.allclose(
             imp.reindex(sub.index), sub.mean_abs_SHAP, rtol=0, atol=1e-11
         )
-        if scheme == "Workbook":
-            old = pd.read_csv(hist / "model_checks.csv").set_index("model").loc[key]
-            assert abs(auc - old.macro_auc) < 1e-11 and abs(rho - old.spearman) < 1e-11
-            tab = pd.read_csv(hist / "oof_global_shares.csv")
-            before = tab[tab.model == key].set_index("feature")
-            assert (before["rank"].reindex(sub.index) == sub["rank"]).all()
-            assert (
-                before.share_pct.reindex(sub.index) - sub.share_pct
-            ).abs().max() < 1e-10
         print(
             key,
             "macro AUC",

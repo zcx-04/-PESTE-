@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sepcr_labels import read_panel
 import numpy as np
 import pandas as pd
 
@@ -18,7 +20,7 @@ def audit_splits_and_plot_data():
     from sklearn.preprocessing import MinMaxScaler
     import xgboost as xgb
 
-    src = pd.read_excel(HERE.parent / "data/source.xlsx")
+    src = read_panel()
     base = OUT / "results"
     ranks = pd.read_csv(base / "sensitivity_ranks.csv")
     cases = pd.read_csv(base / "sample_sensitivity.csv").set_index("case")
@@ -43,6 +45,7 @@ def audit_splits_and_plot_data():
         signed = pack["shap"].mean(axis=1)
         tr, te = train_test_split(full, test_size=0.30, random_state=42)
         np.testing.assert_array_equal(te + 2, pack["excel_row"])
+        np.testing.assert_array_equal(pack["y"], src.jenks_class.iloc[te])
         values = src[features].to_numpy(dtype=float)
         scaler = MinMaxScaler().fit(values[tr])
         booster = xgb.Booster(params={"nthread": 1})

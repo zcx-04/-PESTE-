@@ -7,7 +7,9 @@ sys.path.insert(0, str(HOME / "panel/code"))
 import validate as panel
 import numpy as np
 import pandas as pd
-import jenkspy
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import classify, jenks_breaks
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.feature_selection import RFE
 from sklearn.metrics import balanced_accuracy_score
@@ -46,30 +48,29 @@ def train(name, d, tr, te, y):
     return pred, s, meta["drop"]
 
 
-def main():
-    raw, _ = panel.load(HOME / "data/source.xlsx")
-    d = raw.sort_values(["id", "year"]).reset_index(drop=True)
+def main(models=MODELS, destination=OUT):
+
+    _, d = panel.load(HOME / "data/source.xlsx")
     ids = d.id.to_numpy()
     years = d.year.to_numpy()
     ix = np.arange(len(d))
     x = d.y.to_numpy()
+    cuts = jenks_breaks(x)
+    y = classify(x, cuts) - 1
     groups = panel.groupcv(ix, ids)
     designs = {
         "city_global_jenks": groups,
-        "time_train_jenks": [(ix[years <= 2019], ix[years >= 2020])],
+        "time_global_jenks": [(ix[years <= 2019], ix[years >= 2020])],
     }
     details = []
     records = []
     for design, splits in designs.items():
         for k, (tr, te) in enumerate(splits, 1):
-            sample = x if design == "city_global_jenks" else x[tr]
-            cuts = jenkspy.jenks_breaks(sample, n_classes=5)[1:-1]
-            y = np.searchsorted(cuts, x, side="left")
             if design == "city_global_jenks":
                 assert not set(ids[tr]) & set(ids[te])
             else:
                 assert years[tr].max() < years[te].min()
-            for model in MODELS:
+            for model in models:
                 pred, s, drop = train(model, d, tr, te, y)
                 if model != "RFE27to26" and drop != "D1":
                     raise ValueError(f"Screening changed for {design}, fold {k}")
@@ -113,15 +114,15 @@ def main():
                 **panel.scores(y, pred, s),
             )
         )
-    OUT.mkdir(parents=True, exist_ok=True)
+    destination.mkdir(parents=True, exist_ok=True)
     frame.to_csv(
-        OUT / "benchmark_predictions.csv.gz",
+        destination / "benchmark_predictions.csv.gz",
         index=False,
         compression={"method": "gzip", "mtime": 0},
     )
-    pd.DataFrame(details).to_csv(OUT / "benchmark_folds.csv", index=False)
+    pd.DataFrame(details).to_csv(destination / "benchmark_folds.csv", index=False)
     frame = pd.DataFrame(summary)
-    frame.to_csv(OUT / "benchmark_summary.csv", index=False)
+    frame.to_csv(destination / "benchmark_summary.csv", index=False)
     print(
         frame[["design", "model", "accuracy", "macro_f1", "macro_auc"]].to_string(
             index=False

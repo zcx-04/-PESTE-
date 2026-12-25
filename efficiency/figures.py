@@ -55,8 +55,9 @@ def bars(ax, h, limits=10, fs=10):
     ax.set_axisbelow(True)
     ax.set_yticks(x, h.feature, fontsize=fs, fontweight="bold")
     ax.set_ylim(25.55, -0.55)
+    limits = max(limits, float(val.max()) * 1.2)
     ax.set_xlim(0, limits)
-    ax.set_xticks([0, 2, 4, 6, 8])
+    ax.set_xticks(np.arange(0, limits - 0.2, 2))
     ax.tick_params(axis="x", labelsize=fs - 1, pad=4, length=3)
     ax.tick_params(axis="y", length=0, pad=4)
     ax.grid(axis="x", lw=0.45, color="#D1DCE2")
@@ -101,7 +102,7 @@ def legend(fig, y):
 
 cols = ["base", "end2021", "no4cities", "train20", "ddf", "start2011", "train60"]
 headers = [
-    "Source\nscore",
+    "SBM\nbase",
     "Omit\n2022",
     "Omit 4\ncities",
     "Train\n20%",
@@ -139,7 +140,7 @@ def plot(directory=root):
     ax.text(
         0,
         1.034,
-        "Five SEPCR classes, equally weighted",
+        "Five Jenks classes, equally weighted",
         fontsize=10.2,
         transform=ax.transAxes,
     )

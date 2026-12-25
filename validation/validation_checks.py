@@ -7,7 +7,7 @@ from sklearn.metrics import (
     roc_curve,
 )
 
-from validation_models import models, read, ref, tasks_for
+from validation_models import models, read, tasks_for
 
 
 def compare(actual, expected, eps=1e-8):
@@ -28,12 +28,12 @@ def summarize(df, targets, fold):
         idx = s.idx.to_numpy()
         np.testing.assert_array_equal(idx, np.flatnonzero(fold))
         np.testing.assert_array_equal(s.fold, fold[idx])
-        y = s.true.to_numpy()
-        yh = s.pred.to_numpy()
+        y = s.true.to_numpy() - 1
+        yh = s.pred.to_numpy() - 1
         np.testing.assert_array_equal(y, targets[tag][idx])
         if not np.isin(yh, np.arange(5)).all():
             raise ValueError("Predictions outside the class set")
-        scores = s[[f"s{i}" for i in range(5)]].to_numpy()
+        scores = s[[f"score_{i + 1}" for i in range(5)]].to_numpy()
         if not np.isfinite(scores).all():
             raise ValueError("Non-finite classification scores")
         if label != "SVM":
@@ -79,11 +79,9 @@ def verify_prediction_tables(spec, g, targets, dst, write):
                 raise ValueError("Repeated evaluation or split overlap")
             fold[te] = k
     df = read(dst / "predictions.csv.gz")
-    compare(df, read(ref / (spec + "_predictions.csv.gz")))
     np.testing.assert_array_equal(df.citykey, g.id.to_numpy()[df.idx])
     np.testing.assert_array_equal(df.year, g.year.to_numpy()[df.idx])
     table = summarize(df, targets, fold)
-    compare(table, read(ref / ("expected_" + spec + ".csv")))
     if write:
         table.to_csv(dst / "results.csv", index=False)
     compare(table, read(dst / "results.csv"), 1e-12)
@@ -97,15 +95,14 @@ def verify_prediction_tables(spec, g, targets, dst, write):
 def evaluation(raw, g, targets, cuts, out, *, write):
     cut_table = pd.DataFrame(
         [
-            {"measure": k, **{f"q{(i + 1) * 20}": c for i, c in enumerate(v)}}
+            {"measure": k, **{f"cut_{i + 1}": c for i, c in enumerate(v)}}
             for k, v in cuts.items()
         ]
     )
     key = raw[["id", "year", "row", "SBM", "DDF", "label_SBM"]].copy()
-    key["label_DDF"] = raw["DDF_fixed"] + 1
-    key["included"] = raw.label_SBM.notna()
-    key["idx"] = pd.Series(pd.NA, index=key.index, dtype="Int64")
-    key.loc[key.included, "idx"] = np.arange(len(g))
+    key["label_DDF"] = raw["label_DDF"]
+    key["included"] = True
+    key["idx"] = np.arange(len(g))
     if write:
         key.to_csv(out / "labels.csv", index=False)
         cut_table.to_csv(out / "cutoffs.csv", index=False)
@@ -126,12 +123,36 @@ def evaluation(raw, g, targets, cuts, out, *, write):
             "DDF": xgb.loc["DDF", fields].to_numpy(float),
         }
     )
-    compare(panel.round(4), read(ref / "appendix_d2_b.csv"), 1.0e-12)
     path = out / "Table_D2_Panel_B.csv"
     if write:
         panel.to_csv(path, index=False, float_format="%.4f")
     compare(read(path), panel.round(4), 1.0e-12)
-    print("XGBoost Panel B verified against Appendix D. Panel A is not recovered.")
+    df = read(out / "fix/predictions.csv.gz")
+    part = df[(df.tag == "SBM") & (df.model == "XGBoost")]
+    rows = []
+    for k, block in part.groupby("fold"):
+        p, r, f, _ = precision_recall_fscore_support(
+            block.true, block.pred, average="weighted", zero_division=0
+        )
+        rows.append(
+            dict(
+                fold=str(k),
+                accuracy=accuracy_score(block.true, block.pred),
+                weighted_P=p,
+                weighted_R=r,
+                weighted_F1=f,
+            )
+        )
+    result = pd.DataFrame(rows)
+    result.loc[len(result)] = {
+        "fold": "mean",
+        **result.drop(columns="fold").mean().to_dict(),
+    }
+    path = out / "Table_D2_Panel_A.csv"
+    if write:
+        result.to_csv(path, index=False)
+    compare(read(path), result, 1e-12)
+    print("Jenks validation tables checked against regenerated model predictions.")
     print(panel.round(4).to_string(index=False), flush=True)
 
 
@@ -145,7 +166,7 @@ def check_curves(out):
     for name in models:
         block = pred[(pred.tag == "SBM") & (pred.model == name)]
         for c in range(5):
-            fpr, tpr, th = roc_curve(block.true == c, block[f"s{c}"])
+            fpr, tpr, th = roc_curve(block.true == c + 1, block[f"score_{c + 1}"])
             arr = coords[(coords.model == name) & (coords["class"] == c + 1)]
             np.testing.assert_allclose(
                 arr[["FPR", "TPR", "threshold"]],

@@ -1,18 +1,20 @@
-import jenkspy
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import read_panel
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from fit import DST, PAR, ROOT, F
+from fit import DST, PAR, F
 from scipy.stats import spearmanr
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MinMaxScaler
 
 
 def main():
-    data = pd.read_excel(ROOT.parents[1] / "data/source.xlsx")
-
-    cuts = jenkspy.jenks_breaks(data.y.to_numpy(), n_classes=5)[1:-1]
-    y = np.searchsorted(cuts, data.y.to_numpy(), side="left")
+    data = read_panel()
+    y = data.jenks_class.to_numpy() - 1
     x = data[F].to_numpy(dtype=float)
     reference = (
         pd.read_csv(DST / "importance.csv").set_index("feature").loc[F, "all_classes"]

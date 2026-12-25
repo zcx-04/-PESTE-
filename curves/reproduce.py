@@ -12,7 +12,10 @@ for key in (
 ):
     os.environ[key] = "1"
 
-import jenkspy
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sepcr_labels import read_panel, jenks_breaks, classify
 import numpy as np
 import pandas as pd
 import xgboost as xgb
@@ -62,7 +65,7 @@ def compare(actual, path):
 
 def inputs():
 
-    raw = pd.read_excel(PROJECT / "data/source.xlsx", sheet_name="Sheet1")
+    raw = read_panel()
     detail = read(PROJECT / "efficiency/outputs/detail.csv")
     keys = ["year", "city"]
     panel = raw.merge(
@@ -79,14 +82,8 @@ def inputs():
         columns={"y": "SBM", "SEPCR": "DDF"}
     )
     require(np.isfinite(panel.to_numpy()).all(), "Missing or non-finite matched data")
-    cuts = {
-        name: jenkspy.jenks_breaks(panel[name].to_numpy(), n_classes=5)[1:-1]
-        for name in ("SBM", "DDF")
-    }
-    labels = {
-        name: np.searchsorted(edges, panel[name], side="left")
-        for name, edges in cuts.items()
-    }
+    cuts = {name: jenks_breaks(panel[name]) for name in ("SBM", "DDF")}
+    labels = {name: classify(panel[name], edges) - 1 for name, edges in cuts.items()}
     rows = np.arange(len(panel))
     train, test = train_test_split(rows, test_size=0.3, random_state=42)
     with np.load(

@@ -1,7 +1,12 @@
 import argparse
 import os
 
-for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+for key in (
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
     os.environ[key] = "1"
 
 from revision_tables import period_tables
@@ -16,7 +21,9 @@ def main():
     mode.add_argument(
         "--check-only", action="store_true", help="Audit reference data without fitting"
     )
-    mode.add_argument("--verify-run", action="store_true", help="Audit an existing local run")
+    mode.add_argument(
+        "--verify-run", action="store_true", help="Audit an existing local run"
+    )
     parser.add_argument(
         "--workers",
         type=int,
@@ -25,7 +32,9 @@ def main():
         help="Parallel independent period fits, one thread per model",
     )
     charts = parser.add_mutually_exclusive_group()
-    charts.add_argument("--no-plots", action="store_true", help="Skip PNG and PDF rendering")
+    charts.add_argument(
+        "--no-plots", action="store_true", help="Skip PNG and PDF rendering"
+    )
     charts.add_argument("--tif", action="store_true", help="Also write 600 dpi TIFFs")
     args = parser.parse_args()
     panel = load_panel()

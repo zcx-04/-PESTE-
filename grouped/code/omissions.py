@@ -12,7 +12,10 @@ for k in [
     "NUMEXPR_NUM_THREADS",
 ]:
     os.environ[k] = "1"
-import jenkspy
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import read_panel, jenks_breaks
 import numpy as np
 import pandas as pd
 import xgboost as xgb
@@ -84,7 +87,7 @@ def auc_rank(y, p):
 
 
 def run(d, label, workers, base):
-    df = d.dropna(subset=[label]).sort_values(["id", "year"]).reset_index(drop=True)
+    df = d.sort_values(["id", "year"]).reset_index(drop=True)
     y = df[label].to_numpy(dtype=int) - 1
     cv = list(
         GroupKFold(n_splits=5, shuffle=True, random_state=42).split(df, groups=df.id)
@@ -227,44 +230,25 @@ def main():
     parser.add_argument(
         "--output", type=Path, default=Path(__file__).resolve().parents[1] / "outputs"
     )
-    parser.add_argument(
-        "--labels",
-        nargs="+",
-        default=["Jenks", "Workbook"],
-        choices=["Jenks", "Workbook"],
-    )
     a = parser.parse_args()
     assert hashlib.sha256(a.workbook.read_bytes()).hexdigest() == DIGEST
-    d = pd.read_excel(a.workbook, sheet_name="Sheet1")
-    assert (
-        len(d) == 4110
-        and d.id.nunique() == 274
-        and not d.duplicated(["id", "year"]).any()
-        and d.y.equals(d["y.2"])
-    )
-    assert np.isfinite(d[F].values).all()
+    d = read_panel(a.workbook)
     d["excel_row"] = d.index + 2
-    d["Workbook"] = d["y.1"]
-    bounds = jenkspy.jenks_breaks(d.y.to_numpy(), n_classes=5)[1:-1]
-    d["Jenks"] = np.digitize(d.y.to_numpy(), bounds, right=True) + 1
-    mask = d.Workbook.notna()
+    d["Jenks"] = d.jenks_class
+    bounds = jenks_breaks(d.y)
     meta = dict(
         sha256=DIGEST,
         params=PARAMS,
         group_fold_seed=42,
         jenks_bounds=[float(x) for x in bounds],
-        n_labelled=int(mask.sum()),
-        n_disagree=int((d.Jenks[mask] != d.Workbook[mask]).sum()),
+        n_labelled=len(d),
         B1_B2_all=float(d.B1.corr(d.B2)),
-        B1_B2_labelled=float(d.B1[mask].corr(d.B2[mask])),
         jenks_counts=d.Jenks.value_counts().sort_index().tolist(),
-        workbook_counts=d.Workbook.value_counts().sort_index().tolist(),
     )
     print(meta, flush=True)
     a.output.mkdir(parents=True, exist_ok=True)
     (a.output / "design.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    for label in a.labels:
-        run(d, label, a.workers, a.output)
+    run(d, "Jenks", a.workers, a.output)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@ import sys
 import unittest
 from pathlib import Path
 import numpy as np
-import pandas as pd
 from scipy.special import softmax
 
 BASE = Path(__file__).resolve().parents[1]
@@ -14,37 +13,38 @@ sys.path[:0] = [
 ]
 import data_check as dc
 import validate as panel
-from continuous import fisher_jenks
+from verify_sepcr_labels import natural_breaks
+from sepcr_labels import jenks_breaks, jenks_labels, checked_panel, read_panel
 
 
 class TestPipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.df = pd.read_excel(dc.BOOK)
+        cls.df = read_panel(dc.BOOK)
         cls.d = (
-            cls.df.dropna(subset=["y.1"])
+            cls.df.assign(row=cls.df.index + 2)
             .sort_values(["id", "year"])
             .reset_index(drop=True)
-        )
-        cls.d["row"] = (
-            cls.df.index.to_series()
-            .add(2)
-            .reindex(cls.df.dropna(subset=["y.1"]).sort_values(["id", "year"]).index)
-            .to_numpy()
         )
 
     def test_raw(self):
         self.assertEqual(hashlib.sha256(dc.BOOK.read_bytes()).hexdigest(), dc.SHA)
-        self.assertEqual(dc.verify_panel(self.df).sum(), 4109)
+        self.assertEqual(len(checked_panel(self.df)), 4110)
         self.assertEqual(set(dc.FEATURES), set(panel.COLS) - {"D1"})
-        self.assertFalse(set(dc.FEATURES) & {"id", "year", "city", "y", "y.1", "y.2"})
+        self.assertFalse(set(dc.FEATURES) & {"id", "year", "city", "y", "jenks_class"})
 
     def test_corruption(self):
-        for col, val in [("A1", np.inf), ("y.2", -1), ("year", 2021), ("y.1", np.nan)]:
+        for col, val in [
+            ("A1", np.inf),
+            ("y", -1),
+            ("year", 2021),
+            ("jenks_class", np.nan),
+            ("jenks_class", 0),
+        ]:
             x = self.df.copy()
             x.loc[0, col] = val
             with self.assertRaises(ValueError, msg=col):
-                dc.verify_panel(x)
+                checked_panel(x)
 
     def test_right_closed(self):
         self.assertEqual(
@@ -56,11 +56,29 @@ class TestPipeline(unittest.TestCase):
                 dc.classify([0, 0.2, 0.3], edges)
 
     def test_independent_breaks(self):
-        cuts = fisher_jenks(self.df.y.to_numpy())
+        cuts = natural_breaks(self.df.y.to_numpy())
         levels = dc.classify(self.df.y, cuts)
         self.assertEqual(np.bincount(levels)[1:].tolist(), [634, 1533, 1158, 628, 157])
-        valid = self.df["y.1"].notna()
-        self.assertEqual((levels[valid] != self.df.loc[valid, "y.1"]).sum(), 2196)
+        np.testing.assert_array_equal(jenks_breaks(self.df.y), cuts)
+        np.testing.assert_array_equal(levels, self.df.jenks_class)
+        np.testing.assert_array_equal(dc.classify(cuts, cuts), np.arange(1, 5))
+        np.testing.assert_array_equal(
+            dc.classify(np.nextafter(cuts, np.inf), cuts), np.arange(2, 6)
+        )
+        np.testing.assert_array_equal(jenks_labels(self.df.y[::-1]), levels[::-1])
+        self.assertEqual(
+            self.df.query("id==321200 and year==2022").jenks_class.item(), 5
+        )
+
+    def test_bad_scores(self):
+        for invalid in (
+            [1, 2, 3, 4, 4],
+            [0, 1, 2, 3, np.nan],
+            [],
+            [0, 1, 2, 3, 4, np.inf],
+        ):
+            with self.assertRaises(ValueError):
+                jenks_labels(invalid)
 
     def test_disjoint(self):
         seen = []
@@ -84,7 +102,7 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(A.shape[1], 26)
         altered = self.d.copy()
         altered.loc[b, "A1"] = 1e8
-        altered.loc[:, ["y", "y.1", "y.2"]] = -99.0
+        altered.loc[:, ["y", "jenks_class"]] = -99.0
         C, D, other = panel.prep(altered, a, b)
         np.testing.assert_array_equal(A, C)
         self.assertEqual(meta, other)
@@ -111,14 +129,6 @@ class TestPipeline(unittest.TestCase):
             magnitude = np.abs(a["shap"]).mean((0, 1))
             self.assertTrue((signed <= magnitude + 1e-12).all())
             self.assertGreater(np.max(magnitude - signed), 0.1)
-
-    def test_archive(self):
-        manifest = pd.read_csv(BASE / "original/manifest.csv")
-        self.assertEqual(len(manifest), 10)
-        for f in manifest.itertuples():
-            raw = (BASE / "original" / f.text_copy).read_bytes()
-            self.assertEqual(hashlib.sha256(raw).hexdigest(), f.sha256)
-            self.assertEqual(len(raw), f.bytes)
 
 
 if __name__ == "__main__":

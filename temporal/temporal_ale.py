@@ -17,7 +17,9 @@ def groups(x, count):
         if frequency.min() > 0:
             break
         edges = np.delete(edges, np.flatnonzero(frequency == 0) + 1)
-    require(((edges[index] <= x) & (x <= edges[index + 1])).all(), "Bin coverage failed")
+    require(
+        ((edges[index] <= x) & (x <= edges[index + 1])).all(), "Bin coverage failed"
+    )
     return index, frequency, edges
 
 
@@ -29,7 +31,8 @@ def profile(data, fold_ids, models, shap, j, count):
         return np.stack([values[index == b].mean(axis=0) for b in range(len(freq))])
 
     require(
-        len(fold_ids) == len(data) and np.isin(fold_ids, np.arange(1, len(models) + 1)).all(),
+        len(fold_ids) == len(data)
+        and np.isin(fold_ids, np.arange(1, len(models) + 1)).all(),
         "Unknown fold in ALE inputs",
     )
     diff = np.empty((len(data), N_CLASS))
@@ -69,7 +72,9 @@ def summarize(psi, ale, years, bins, correlations, importance):
         means = [v[keep].mean(axis=0) for v in (psi, ale) for keep in (early, ~early)]
         require(all(v.sum() > 0 for v in means), "Zero or invalid total importance")
         shares = [100 * v / v.sum() for v in means]
-        ranks = [pd.Series(v).rank(ascending=False, method="min").astype(int) for v in shares]
+        ranks = [
+            pd.Series(v).rank(ascending=False, method="min").astype(int) for v in shares
+        ]
         s1, s2, a1, a2 = shares
         ds, da = s2 - s1, a2 - a1
         correlations.append(
@@ -152,12 +157,31 @@ def pooled(panel, out, mode):
                     counts = np.bincount(index[years <= 2015], minlength=len(freq))
                     for b, n in enumerate(freq):
                         grid.append(
-                            [bins, name, b + 1, edges[b], edges[b + 1], n, counts[b], *centered[b]]
+                            [
+                                bins,
+                                name,
+                                b + 1,
+                                edges[b],
+                                edges[b + 1],
+                                n,
+                                counts[b],
+                                *centered[b],
+                            ]
                         )
                 curves.append([bins, period, name, len(freq), freq.min(), rho(sm, am)])
                 for b, n in enumerate(freq):
                     profiles.append(
-                        [bins, period, name, b + 1, n, edges[b], edges[b + 1], sm[b], am[b]]
+                        [
+                            bins,
+                            period,
+                            name,
+                            b + 1,
+                            n,
+                            edges[b],
+                            edges[b + 1],
+                            sm[b],
+                            am[b],
+                        ]
                     )
             records["SHAP_" + name] = psi[:, j]
             records["ALE_" + name] = ale[:, j]

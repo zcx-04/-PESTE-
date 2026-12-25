@@ -16,7 +16,13 @@ def paired(g, mc1, mc2, B=2000):
     counts = np.random.default_rng(42).multinomial(
         len(cities), np.ones(len(cities)) / len(cities), size=B
     )
-    counts = np.vstack([np.ones((1, len(cities)), int), counts])
+
+    present = np.zeros((len(cities), 5), dtype=np.int32)
+    present[ii, a.true.to_numpy() - 1] = 1
+    valid = (counts @ present > 0).all(axis=1)
+    if not valid.any():
+        raise ValueError("No resample retained every Jenks level.")
+    counts = np.vstack([np.ones((1, len(cities)), int), counts[valid]])
 
     def auc(m):
         probs = m[[f"score_{j}" for j in range(1, 6)]].to_numpy()
@@ -45,9 +51,10 @@ def paired(g, mc1, mc2, B=2000):
         return val
 
     x, y = auc(a), auc(b)
-    ans = {"n_cities": len(cities), "n_resamples": B}
+    ans = {"n_cities": len(cities), "n_resamples": B, "n_valid": int(valid.sum())}
     for n, p in [("xgb", x), ("rf", y), ("diff", x - y)]:
         ans[n] = p[0]
+
         ans[n + "_lo"], ans[n + "_hi"] = np.quantile(p[1:], [0.025, 0.975])
     return ans
 

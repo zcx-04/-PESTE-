@@ -19,6 +19,9 @@ from sklearn.metrics import accuracy_score, log_loss, roc_auc_score
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import MinMaxScaler
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import FEATURES as COLS, read_panel
+
 OUT = Path(__file__).resolve().parents[1] / "outputs" / "seeds"
 PARAM = dict(
     n_estimators=500,
@@ -30,12 +33,6 @@ PARAM = dict(
     objective="multi:softprob",
     n_jobs=1,
 )
-COLS = [
-    g + str(i)
-    for g, n in zip("ABCDE", [5, 5, 5, 7, 5])
-    for i in range(1, n + 1)
-    if g + str(i) != "D1"
-]
 FOCUS = ["A1", "A4", "B3", "B4", "C5", "C4", "D7", "D2", "E3", "E5"]
 MAIN = ["A1", "B4", "E3", "E5"]
 
@@ -45,7 +42,7 @@ def write(df, n):
 
 
 def fit(q):
-    sp, mo, omit, tr, te, V, y, js, cols, grid, doshap = q
+    mo, tr, te, V, y, js, cols, grid, doshap = q
     sc = MinMaxScaler().fit(V[tr])
     m = xgb.XGBClassifier(**PARAM, random_state=mo).fit(sc.transform(V[tr]), y[tr])
     assert list(m.classes_) == list(range(5))
@@ -79,12 +76,12 @@ def fit(q):
 
 def main(path, workers):
     OUT.mkdir(exist_ok=True, parents=True)
-    D = pd.read_excel(path, sheet_name="Sheet1")
-    assert D.y.equals(D["y.2"]) and not D.duplicated(["id", "year"]).any()
-    d = D.dropna(subset=["y.1"]).sort_values(["id", "year"]).reset_index(drop=True)
-    assert len(d) == 4109 and d.id.nunique() == 274 and np.isfinite(d[COLS]).all().all()
+    d = read_panel(path).sort_values(["id", "year"]).reset_index(drop=True)
+    assert len(d) == 4110 and d.id.nunique() == 274 and np.isfinite(d[COLS]).all().all()
     ids = d.id.to_numpy()
-    y = d["y.1"].to_numpy().astype(int) - 1
+    y = d["jenks_class"].to_numpy(dtype=int) - 1
+    np.testing.assert_array_equal(np.bincount(y), [634, 1533, 1158, 628, 157])
+
     grid = {f: np.quantile(d[f], np.linspace(0, 1, 11)) for f in FOCUS}
     rho = d[COLS].corr("spearman")
     r = d[COLS].corr()
@@ -123,28 +120,40 @@ def main(path, workers):
     curves = []
     ranks = []
     shapes = []
+    probas = []
+    fold_ids = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
+
+        queued = []
         for sp, mo, omit in tasks:
             cols = [f for f in COLS if f not in omit.split("+")]
             if len(cols) == 22:
                 assert (
                     rho.loc[cols, cols] - np.eye(len(cols))
                 ).abs().to_numpy().max() <= 0.8
-            standard = sp == 42 and mo == 42
-            js = [f for f in (FOCUS if standard else MAIN) if f in cols]
-            doshap = standard
+            doshap = sp == 42 and mo == 42
+            js = [f for f in (FOCUS if doshap else MAIN) if f in cols]
             V = d[cols].to_numpy(float)
             cv = list(
                 GroupKFold(5, shuffle=True, random_state=sp).split(d, y, groups=ids)
             )
             assert all(not set(ids[tr]).intersection(ids[te]) for tr, te in cv)
+            split_ids = np.zeros(len(d), dtype=np.uint8)
+            futures = []
+            for fold, (tr, te) in enumerate(cv, 1):
+                split_ids[te] = fold
+                futures.append(
+                    pool.submit(fit, (mo, tr, te, V, y, js, cols, grid, doshap))
+                )
+            assert split_ids.min() == 1
+            fold_ids.append(split_ids)
+            queued.append((sp, mo, omit, cols, js, doshap, futures))
+        for sp, mo, omit, cols, js, doshap, futures in queued:
             p = np.full((len(d), 5), np.nan)
             sv = np.full((len(d), 5, len(cols)), np.nan)
             raw = {j: np.full((len(d), 11), np.nan) for j in js}
-            for te, z, a, s in pool.map(
-                fit,
-                [(sp, mo, omit, tr, te, V, y, js, cols, grid, doshap) for tr, te in cv],
-            ):
+            for future in futures:
+                te, z, a, s = future.result()
                 p[te] = z
                 if doshap:
                     sv[te] = s
@@ -152,6 +161,7 @@ def main(path, workers):
                     raw[j][te] = a[j]
             assert np.isfinite(p).all()
             p /= p.sum(axis=1, keepdims=True)
+            probas.append(p)
             info = dict(split_seed=sp, model_seed=mo, omitted=omit)
             perf.append(
                 dict(
@@ -244,6 +254,18 @@ def main(path, workers):
                 flush=True,
             )
 
+    np.savez_compressed(
+        OUT / "oof.npz",
+        id=ids,
+        year=d.year.to_numpy(),
+        jenks_class=y + 1,
+        split_seed=np.array([s for s, _, _ in tasks]),
+        model_seed=np.array([m for _, m, _ in tasks]),
+        omitted=np.array([o for _, _, o in tasks]),
+        fold=np.stack(fold_ids),
+        probability=np.stack(probas),
+    )
+
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 5)
+    main(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 3)

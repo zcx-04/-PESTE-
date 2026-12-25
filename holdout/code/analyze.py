@@ -2,6 +2,10 @@ import hashlib
 import json
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import read_panel, jenks_breaks
 import numpy as np
 import pandas as pd
 from scipy.special import softmax
@@ -22,16 +26,15 @@ with np.load(R.parents[1] / "reference/TreeSHAP.npz") as ref:
 info = json.loads((R.parent / "results/fit.json").read_text(encoding="utf-8"))
 w = R.parents[2] / "data/source.xlsx"
 assert hashlib.sha256(w.read_bytes()).hexdigest() == info["sha256"]
-sheet = pd.read_excel(w, "Sheet1")
+sheet = read_panel(w)
+np.testing.assert_array_equal(jenks_breaks(sheet.y), info["cutoffs"])
 f = a["features"].tolist()
 X, s, b, z = (a[key] for key in ("X", "shap", "bias", "raw_score"))
 n, k, p = s.shape
 assert (n, k, p) == (1233, 5, 26)
 test = sheet.iloc[a["excel_row"] - 2]
 np.testing.assert_array_equal(X, test[f].to_numpy(float))
-np.testing.assert_array_equal(
-    a["y"], np.searchsorted(info["cutoffs"], test.y, side="left") + 1
-)
+np.testing.assert_array_equal(a["y"], test.jenks_class)
 report(
     f"Input SHA256 verified. {n} test rows, {p} features, {k} classes. Test predictors and labels verified."
 )
@@ -97,6 +100,7 @@ def group(feat, mask, label):
 
 groups = []
 for jcode in "A1 A4 B3 B4 C4 C5 D2 D7 E3 E5".split():
+
     bins = pd.qcut(X[:, f.index(jcode)], 20, labels=False, duplicates="drop")
     for q in np.unique(bins):
         groups.append(group(jcode, bins == q, f"Q{q + 1:02d}"))

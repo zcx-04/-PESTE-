@@ -11,7 +11,7 @@ for key in (
 ):
     os.environ[key] = "1"
 
-from audit_history import audit
+from rank_tables import audit
 from checks import (
     dual,
     export_stata,
@@ -43,7 +43,7 @@ def main():
     parser.add_argument(
         "--workers",
         type=int,
-        default=3,
+        default=2,
         help="Number of independent XGBoost processes.",
     )
     args = parser.parse_args()
@@ -52,10 +52,7 @@ def main():
     verify_inputs(RAW, FEATURES)
     if args.check_only:
         verify_ddf(OUT, RAW)
-        if (OUT / "artifacts").is_dir():
-            verify_artifacts(OUT)
-        else:
-            print("Fold files not bundled. Tables and stored probabilities only.")
+        verify_artifacts(OUT)
         verify_tables(OUT, FEATURES)
         verify_auxiliary(OUT)
         return

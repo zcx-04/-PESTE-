@@ -10,6 +10,11 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import read_panel
+
 BASE = Path(__file__).resolve().parents[1]
 OUT = BASE / "outputs"
 REF = BASE / "reference"
@@ -30,11 +35,7 @@ def describe():
     run = OUT / "ale"
     pred = pd.read_csv(run / "oof_predictions.csv", float_precision="round_trip")
     assert len(pred) == 4110 and pred.groupby("id").fold.nunique().eq(1).all()
-    panel = (
-        pd.read_excel(BASE.parent / "data/source.xlsx")
-        .sort_values(["id", "year"])
-        .reset_index(drop=True)
-    )
+    panel = read_panel().sort_values(["id", "year"]).reset_index(drop=True)
     np.testing.assert_array_equal(panel[["id", "year"]], pred[["id", "year"]])
     np.testing.assert_allclose(panel.y, pred.SEPCR, rtol=0, atol=1e-15)
     p = pred[[f"p_{j}" for j in range(1, 6)]].to_numpy()
@@ -74,7 +75,8 @@ def describe():
         .set_index("feature")
     )
     np.testing.assert_allclose(rank, overall.loc[rank.index, "mean_abs"])
-    out = panel[["id", "city", "year", "y", "y.1"]].copy()
+    out = panel[["id", "city", "year", "y"]].copy()
+    np.testing.assert_array_equal(panel.jenks_class, y)
     out["Jenks5"] = y
     out["fold"] = pred.fold
     out.to_csv(OUT / "labels.csv", index=False, encoding="utf-8-sig")
@@ -89,14 +91,17 @@ def describe():
     assert (np.triu(abs(corr.to_numpy()), 1) > 0.8).sum() == 1 and abs(
         corr.loc["D1", "B3"]
     ) > 0.8
-    ref = pd.read_csv(REF / "figure8_supplied.csv").set_index("feature")
+    held = pd.read_csv(BASE.parent / "holdout/reference/importance.csv").set_index(
+        "feature"
+    )
+    ref = (100 * held.all_classes / held.all_classes.sum()).to_frame("share_pct")
     assert set(ref.index) == set(rank.index)
-    comp = ref.rename(columns={"share_pct": "fig8_pct"})
-    comp["fig8_rank"] = comp.fig8_pct.rank(ascending=False).astype(int)
+    comp = ref.rename(columns={"share_pct": "random_jenks_pct"})
+    comp["random_jenks_rank"] = comp.random_jenks_pct.rank(ascending=False).astype(int)
     comp["jenks_oof_pct"] = 100 * rank / rank.sum()
     comp["jenks_oof_rank"] = rank.rank(ascending=False).astype(int)
-    comp["change_pp"] = comp.jenks_oof_pct - comp.fig8_pct
-    comp.to_csv(OUT / "fig8_comparison.csv")
+    comp["change_pp"] = comp.jenks_oof_pct - comp.random_jenks_pct
+    comp.to_csv(OUT / "random_jenks_comparison.csv")
     dims = comp.groupby(comp.index.str[0]).jenks_oof_pct.agg(["size", "sum", "mean"])
     dims.columns = ["predictors", "total_pct", "per_predictor_pct"]
     dims.to_csv(OUT / "dimensions.csv")
@@ -105,7 +110,7 @@ def describe():
 
 
 def check_models(pred):
-    for scheme in ("Jenks", "Workbook"):
+    for scheme in ("Jenks",):
         for f in (REF / scheme).glob("*.csv"):
             frame_check(f, OUT / scheme / f.name)
     df = pd.read_csv(OUT / "Jenks/oof_probabilities.csv").query("model=='reference'")

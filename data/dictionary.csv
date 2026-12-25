@@ -3,8 +3,7 @@ year,index,Year,,2008 to 2022
 id,group,City code,,City grouping key
 city,identifier,City name,,Excluded from all prediction models
 y,outcome,Continuous SEPCR,dimensionless,Supplied value
-y.1,historical_label,Workbook class,1 to 5,Missing once
-y.2,duplicate,Copy of y,,Audit only
+jenks_class,derived_target,SEPCR Jenks class,1 to 5,Generated in memory from full-panel continuous y. Upper endpoints included.
 A1,predictor,Fiscal Decentralization (A1),%,No rescaling applied to the source before model preprocessing
 A2,predictor,Public Science and Technology Expenditure (A2),%,No rescaling applied to the source before model preprocessing
 A3,predictor,Proportion of Education Expenditure (A3),%,No rescaling applied to the source before model preprocessing

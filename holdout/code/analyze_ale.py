@@ -11,6 +11,10 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from sepcr_labels import read_panel
 import numpy as np
 import pandas as pd
 import xgboost as xgb
@@ -58,7 +62,7 @@ def main():
         np.testing.assert_array_equal(a[key], orig[key], err_msg=key)
     b = sha256((RES / "model.ubj").read_bytes()).hexdigest()
     original_digest = "dff3157960bd0dd5b8cfb018eeb9fc2e0d46c17dd7802b49c0ca2e6e9447e311"
-    df = pd.read_excel(ROOT.parents[1] / "data/source.xlsx", "Sheet1")
+    df = read_panel()
     f = a["features"].tolist()
     tr, te = train_test_split(np.arange(len(df)), test_size=0.3, random_state=42)
     np.testing.assert_array_equal(a["excel_row"], te + 2)

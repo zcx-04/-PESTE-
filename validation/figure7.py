@@ -69,8 +69,8 @@ def draw(root):
         ax.grid(which="major", lw=0.35, c="#E1E5E9")
         ax.plot([0, 1], [0, 1], color="#838D95", ls=(0, (4, 4)), lw=0.7)
         for c in range(5):
-            y = a.true == c
-            q = a[f"s{c}"]
+            y = a.true == c + 1
+            q = a[f"score_{c + 1}"]
             xx, yy, th = roc_curve(y, q)
             auc = roc_auc_score(y, q)
             scores.append(auc)

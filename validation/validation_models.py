@@ -1,4 +1,5 @@
 import warnings
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -131,17 +132,19 @@ def run(job):
                     model=label,
                     fold=k,
                     idx=te,
-                    true=y[te],
-                    pred=yp,
-                    **{f"s{i}": scores[:, i] for i in range(5)},
+                    true=y[te] + 1,
+                    pred=yp + 1,
+                    **{f"score_{i + 1}": scores[:, i] for i in range(5)},
                 )
             )
         )
     return pd.concat(out, ignore_index=True)
 
 
-ref = root / "reference"
 repo = root.parent
+sys.path.insert(0, str(repo))
+from sepcr_labels import read_panel, jenks_breaks, classify
+
 cols = [f"{k}{j}" for k, n in zip("ABCDE", [5, 5, 5, 7, 5]) for j in range(1, n + 1)]
 
 
@@ -151,44 +154,20 @@ def read(file):
 
 def prepare():
 
-    a = pd.read_excel(repo / "data/source.xlsx", sheet_name="Sheet1")
+    a = read_panel()
     a["row"] = np.arange(2, len(a) + 2)
     ddf = read(repo / "efficiency/outputs/detail.csv")[["year", "city", "SEPCR"]]
     combined = a.merge(ddf, on=["year", "city"], validate="one_to_one", how="left")
-    raw = combined.rename(columns={"y": "SBM", "y.1": "label_SBM", "SEPCR": "DDF"})
-    raw = (
-        raw[["id", "year", "row", "SBM", "DDF", "label_SBM"] + cols]
-        .sort_values(["id", "year"])
-        .reset_index(drop=True)
-    )
-    if (
-        len(raw) != 4110
-        or raw.duplicated(["id", "year"]).any()
-        or raw.id.nunique() != 274
-    ):
-        raise ValueError("Expected 4110 unique city-years from 274 cities")
-    if not raw[["DDF", "SBM"] + cols].notna().all().all():
-        raise ValueError("Incomplete DDF match or missing input fields.")
-    pd.testing.assert_frame_equal(
-        raw,
-        read(ref / "analysis_inputs.csv.gz"),
-        check_dtype=False,
-        check_exact=False,
-        atol=1.0e-10,
-        rtol=0.0,
-    )
-    cuts = {}
-    for measure in ["SBM", "DDF"]:
-        cuts[measure] = np.quantile(raw[measure], [0.2, 0.4, 0.6, 0.8]).round(3)
-        print(measure, cuts[measure], flush=True)
-        raw[measure + "_fixed"] = np.searchsorted(
-            cuts[measure], raw[measure], side="left"
-        )
-    g = raw.dropna(subset=["label_SBM"]).reset_index(drop=True)
-    if len(g) != 4109 or not np.all(g.SBM_fixed + 1 == g.label_SBM):
-        raise ValueError("Inconsistent archived labels")
-    targets = {"SBM": g.label_SBM.to_numpy(int) - 1, "DDF": g.DDF_fixed.to_numpy(int)}
-    return raw, g, targets, cuts
+    raw = combined.rename(columns={"y": "SBM", "SEPCR": "DDF"})
+    raw = raw.sort_values(["id", "year"]).reset_index(drop=True)
+    cuts = {k: jenks_breaks(raw[k]) for k in ("SBM", "DDF")}
+    targets = {}
+    for k in cuts:
+        level = classify(raw[k], cuts[k])
+        raw["label_" + k] = level
+        targets[k] = level - 1
+    np.testing.assert_array_equal(raw.label_SBM, raw.jenks_class)
+    return raw, raw, targets, cuts
 
 
 def tasks_for(spec, g, targets):
@@ -208,7 +187,7 @@ def tasks_for(spec, g, targets):
     audits = []
     for k, (tr, te) in enumerate(splits, 1):
         overlap = len(set(ids[tr]) & set(ids[te]))
-        if overlap != (272 if spec == "random" else 0):
+        if (spec == "random" and overlap == 0) or (spec == "fix" and overlap != 0):
             raise ValueError("City overlap differs from the intended design.")
         imp = SimpleImputer(strategy="mean").fit(X[tr])
         A, B = imp.transform(X[tr]), imp.transform(X[te])
@@ -259,12 +238,4 @@ def train(spec, g, targets, dst, workers):
         index=False,
         compression={"method": "gzip", "mtime": 0},
     )
-    pd.testing.assert_frame_equal(
-        df,
-        read(ref / (spec + "_predictions.csv.gz")),
-        check_dtype=False,
-        check_exact=False,
-        atol=1e-8,
-        rtol=1e-8,
-    )
-    print(spec, "verified", len(df), "predictions", flush=True)
+    print(spec, "fitted", len(df), "predictions", flush=True)
