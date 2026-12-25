@@ -1,0 +1,34 @@
+﻿column,role,manuscript_variable,manuscript_unit,source_note
+year,index,Year,,2008 to 2022
+id,group,City code,,City grouping key
+city,identifier,City name,,Excluded from all prediction models
+y,outcome,Continuous SEPCR,dimensionless,Supplied value
+y.1,historical_label,Workbook class,1 to 5,Missing once
+y.2,duplicate,Copy of y,,Audit only
+A1,predictor,Fiscal Decentralization (A1),%,No rescaling applied to the source before model preprocessing
+A2,predictor,Public Science and Technology Expenditure (A2),%,No rescaling applied to the source before model preprocessing
+A3,predictor,Proportion of Education Expenditure (A3),%,No rescaling applied to the source before model preprocessing
+A4,predictor,Government Green Attention (A4),frequency,No rescaling applied to the source before model preprocessing
+A5,predictor,Environmental Penalties (A5),Log(items),No rescaling applied to the source before model preprocessing
+B1,predictor,Proportion of the Secondary Sector (B1),%,No rescaling applied to the source before model preprocessing
+B2,predictor,Proportion of the Tertiary Sector (B2),%,No rescaling applied to the source before model preprocessing
+B3,predictor,Actual Utilized Foreign Investment (B3),10^9 USD,Dividing source by 10 matches the descriptive scale of Table 2
+B4,predictor,Financial Institution Loan (B4),10^11 CNY,No rescaling applied to the source before model preprocessing
+B5,predictor,The Proportion of Exports in GDP (B5),%,No rescaling applied to the source before model preprocessing
+C1,predictor,Number of Employees in Scientific Research (C1),10^4 persons,Source range differs from Table 2. Transformation not established
+C2,predictor,Green Invention Patents Granted (C2),10^2 patents,Dividing source by 100 matches Table 2
+C3,predictor,Robot Density (C3),units / 10^4 persons,No rescaling applied to the source before model preprocessing
+C4,predictor,The Number of AI Enterprises (C4),ln(1+count),No rescaling applied to the source before model preprocessing
+C5,predictor,International Internet Users (C5),10^4 persons,No rescaling applied to the source before model preprocessing
+D1,screening_only,Total Retail Sales of Consumer Goods (D1),10^12 CNY,No rescaling applied to the source before model preprocessing
+D2,predictor,Residential Natural Gas Consumption (D2),10^9 m³,No rescaling applied to the source before model preprocessing
+D3,predictor,Urbanization Rate (D3),ratio,No rescaling applied to the source before model preprocessing
+D4,predictor,Total Passenger Traffic (D4),10^8 person-times,No rescaling applied to the source before model preprocessing
+D5,predictor,"Number of Buses per 10,000 People (D5)",vehicles / 10^4 persons,No rescaling applied to the source before model preprocessing
+D6,predictor,Hazardous-Free Treatment Rate of Municipal Solid Waste (D6),%,Check source observations exceeding 100 percent
+D7,predictor,Per Capita Road Area (D7),m^2/person,No rescaling applied to the source before model preprocessing
+E1,predictor,Per Capita Park Green Space Area (E1),m^2/person,No rescaling applied to the source before model preprocessing
+E2,predictor,Green Coverage Rate of Built-up Areas (E2),%,No rescaling applied to the source before model preprocessing
+E3,predictor,Topographic Relief (E3),km,No rescaling applied to the source before model preprocessing
+E4,predictor,Annual Total Precipitation (E4),mm,Multiplying source by 10 matches Table 2 in mm
+E5,predictor,Temperature (E5),°C,No rescaling applied to the source before model preprocessing
